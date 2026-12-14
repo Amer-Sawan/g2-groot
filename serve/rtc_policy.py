@@ -1,3 +1,11 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-FileCopyrightText: Copyright 2026 EXXETA AG
+# SPDX-License-Identifier: Apache-2.0
+#
+# RtcGr00tPolicy._get_action is adapted from gr00t/policy/gr00t_policy.py in NVIDIA
+# Isaac-GR00T (https://github.com/NVIDIA/Isaac-GR00T), licensed under the Apache
+# License, Version 2.0. Modified: previous-chunk injection and options forwarding.
+
 """Gr00tPolicy subclass that enables GR00T N1.7's native Real-Time-Chunking inpainting.
 
 If the model inputs contain an ``action`` tensor (the previous chunk, in the model's
