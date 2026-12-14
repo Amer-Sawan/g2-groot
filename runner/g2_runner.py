@@ -4,7 +4,7 @@ Reads joints + the three colour cameras through the vendor SDK (agibot_gdk),
 asks the policy server (serve/server.py) for 16-step action chunks, and streams
 the arm/gripper targets to the robot at 30 Hz.
 
-    source /home/agi/app/env.sh
+    source ~/.cache/agibot/app/env.sh
     uv run python g2_runner.py --server http://<workstation-ip>:8100 \
         --instruction "pick the cube and place it in the box" --dry-run
 
@@ -97,7 +97,7 @@ class G2Robot:
         try:
             import agibot_gdk
         except ImportError:
-            sys.exit("agibot_gdk not importable — run `source /home/agi/app/env.sh` first")
+            sys.exit("agibot_gdk not importable — run `source ~/.cache/agibot/app/env.sh` first")
         self._gdk = agibot_gdk
         self._gripper_type = gripper_type
         res = agibot_gdk.gdk_init()
