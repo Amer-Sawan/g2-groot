@@ -169,7 +169,8 @@ class G2Robot:
             states.append(s)
         cmd = self._gdk.JointStates()
         cmd.group = "dual_tool"
-        cmd.target_type = self._gripper_type
+        if hasattr(cmd, "target_type"):  # removed in GDK 4.1.5 (implied by the mounted tool)
+            cmd.target_type = self._gripper_type
         cmd.states = states
         cmd.nums = 2
         res = self._robot.move_ee_pos(cmd)
@@ -528,7 +529,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--goto-velocity", type=float, default=0.3, help="rad/s for --goto-start")
     p.add_argument("--skip-pose-check", action="store_true", help="(not recommended)")
     p.add_argument("--pose-tol", type=float, default=0.03, help="min start-pose tolerance, rad")
-    p.add_argument("--gripper-type", default="omnipicker", help="GDK target_type (e.g. ctek90d)")
+    p.add_argument("--gripper-type", default="omnipicker",
+                   help="GDK target_type (e.g. ctek90d); ignored on GDK >= 4.1.5")
     p.add_argument("--execute-steps", type=int, default=8, help="chunk steps played per request")
     p.add_argument("--prefetch-lead", type=int, default=4,
                    help="request the next chunk this many ticks early (covers inference latency)")
