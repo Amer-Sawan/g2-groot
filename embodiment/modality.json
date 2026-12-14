@@ -1,0 +1,70 @@
+{
+  "state": {
+    "waist": {
+      "start": 0,
+      "end": 5
+    },
+    "head": {
+      "start": 5,
+      "end": 8
+    },
+    "left_arm": {
+      "start": 8,
+      "end": 15
+    },
+    "left_gripper": {
+      "start": 15,
+      "end": 16
+    },
+    "right_arm": {
+      "start": 16,
+      "end": 23
+    },
+    "right_gripper": {
+      "start": 23,
+      "end": 24
+    }
+  },
+  "action": {
+    "waist": {
+      "start": 0,
+      "end": 5
+    },
+    "head": {
+      "start": 5,
+      "end": 8
+    },
+    "left_arm": {
+      "start": 8,
+      "end": 15
+    },
+    "left_gripper": {
+      "start": 15,
+      "end": 16
+    },
+    "right_arm": {
+      "start": 16,
+      "end": 23
+    },
+    "right_gripper": {
+      "start": 23,
+      "end": 24
+    }
+  },
+  "video": {
+    "head": {
+      "original_key": "observation.images.head_color"
+    },
+    "left": {
+      "original_key": "observation.images.hand_left_color"
+    },
+    "right": {
+      "original_key": "observation.images.hand_right_color"
+    }
+  },
+  "annotation": {
+    "human.task_description": {
+      "original_key": "task_index"
+    }
+  }
+}

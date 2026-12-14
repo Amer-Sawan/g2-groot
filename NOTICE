@@ -1,0 +1,20 @@
+g2-groot
+Copyright 2026 EXXETA AG
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+serve/rtc_policy.py contains a method adapted from NVIDIA Isaac-GR00T
+(https://github.com/NVIDIA/Isaac-GR00T), Copyright (c) 2026 NVIDIA CORPORATION &
+AFFILIATES, licensed under the Apache License, Version 2.0.
+
+Third-party components that are downloaded, not included here, and keep their own
+licenses:
+  * NVIDIA Isaac-GR00T source code (fetched by scripts/setup_workstation.sh):
+    Apache License 2.0.
+  * GR00T N1.7 model weights (nvidia/GR00T-N1.7-3B) and every model fine-tuned
+    from them: NVIDIA Open Model License,
+    https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/
+  * nvidia/Cosmos-Reason2-2B (language backbone, gated on Hugging Face): the terms
+    accepted on its model page.
+  * The AgiBot GDK (agibot_gdk) used by runner/: proprietary vendor software on
+    the robot, used under AgiBot's terms.

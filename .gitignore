@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.venv/
+third_party/
+.ruff_cache/
+python3.12.INFO
+python3.12.log.INFO.*
