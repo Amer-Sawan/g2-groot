@@ -97,10 +97,10 @@ after copying `g2_deploy.json` into it.
 
 ## 5. Run on the robot
 
-One-time, on the robot (the venv Python must match the GDK's: 3.10 on GDK 4.1.5):
+One-time, on the robot (the venv must use the robot's system Python, which the GDK is built for):
 
 ```bash
-cd ~/g2-groot/runner && uv venv --python 3.10 && uv sync
+cd ~/g2-groot/runner && uv venv --python /usr/bin/python3 && uv sync
 ```
 
 Every session:
@@ -111,7 +111,7 @@ Every session:
    to the current pose:
 
    ```bash
-   source ~/.cache/agibot/app/env.sh
+   source /home/agi/app/env.sh
    uv run python g2_runner.py --server http://<workstation-ip>:8100 --dry-run
    ```
 

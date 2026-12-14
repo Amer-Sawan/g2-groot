@@ -3,7 +3,7 @@ name = "g2-runner"
 version = "0.1.0"
 description = "Run a GR00T policy server's action chunks on the AgiBot G2"
 # The venv Python must match the robot's agibot_gdk extension
-# (agibot_gdk.cpython-3XX-*.so): 3.10 on GDK 4.1.5. It is not pip-installable —
+# (agibot_gdk.cpython-3XX-*.so): the robot's system Python. It is not pip-installable —
 # it comes from sourcing the GDK env.sh on the robot.
 requires-python = ">=3.10,<3.13"
 license = { text = "Apache-2.0" }

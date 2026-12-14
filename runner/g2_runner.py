@@ -4,7 +4,7 @@ Reads joints + the three colour cameras through the vendor SDK (agibot_gdk),
 asks the policy server (serve/server.py) for 16-step action chunks, and streams
 the arm/gripper targets to the robot at 30 Hz.
 
-    source ~/.cache/agibot/app/env.sh
+    source /home/agi/app/env.sh
     uv run python g2_runner.py --server http://<workstation-ip>:8100 \
         --instruction "pick the cube and place it in the box" --dry-run
 
@@ -71,10 +71,10 @@ ACTION_SLOTS: tuple[str, ...] = JOINT_NAMES[8:24]
 ARM_SLOTS = tuple(n for n in ACTION_SLOTS if n not in GRIPPERS)
 ARM_COLS = [i for i, n in enumerate(ACTION_SLOTS) if n not in GRIPPERS]
 
-# G2 arm joint limits (rad).
+# G2 arm joint soft limits (rad), from the GDK's t2_soft_limit.json.
 _ARM_LIMITS = [
-    (-3.1067, 3.1067), (-2.0944, 2.0944), (-3.1067, 3.1067), (-2.5307, 1.0472),
-    (-3.1067, 3.1067), (-1.0472, 1.0472), (-1.5708, 1.5708),
+    (-3.072, 3.072), (-2.060, 2.060), (-3.072, 3.072), (-2.496, 1.012),
+    (-3.072, 3.072), (-1.012, 1.012), (-1.536, 1.536),
 ]
 JOINT_LIMITS: dict[str, tuple[float, float]] = {
     **{f"idx2{i + 1}_arm_l_joint{i + 1}": lim for i, lim in enumerate(_ARM_LIMITS)},
@@ -97,7 +97,7 @@ class G2Robot:
         try:
             import agibot_gdk
         except ImportError:
-            sys.exit("agibot_gdk not importable — run `source ~/.cache/agibot/app/env.sh` first")
+            sys.exit("agibot_gdk not importable — run `source /home/agi/app/env.sh` first")
         self._gdk = agibot_gdk
         self._gripper_type = gripper_type
         res = agibot_gdk.gdk_init()
@@ -106,6 +106,7 @@ class G2Robot:
         self._robot = agibot_gdk.Robot()
         time.sleep(2.0)
         self._camera = agibot_gdk.Camera()
+        self._camera_lock = threading.Lock()  # GDK objects are not thread-safe
         time.sleep(3.0)  # camera DDS discovery
         self._camera_types = {
             view: getattr(agibot_gdk.CameraType, name) for view, name in CAMERAS.items()
@@ -139,7 +140,8 @@ class G2Robot:
     def read_frame(self, view: str) -> np.ndarray | None:
         """Latest RGB uint8 frame of one camera, or None."""
         try:
-            img = self._camera.get_latest_image(self._camera_types[view], 100)
+            with self._camera_lock:
+                img = self._camera.get_latest_image(self._camera_types[view], 100)
         except RuntimeError:
             return None
         if img is None or not img.data:
