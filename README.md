@@ -90,8 +90,18 @@ train/train.sh /data/prepared/pick-cube-v1 /data/runs/pick-cube-001 10000
   baseline validated on a 48 GB Ada GPU. 10 000 steps is a starting point; start with a
   few thousand on a small dataset, then compare checkpoints on the robot.
 - Several datasets of the same task: `train/train.sh /data/prepared/a:/data/prepared/b <out> <steps>`.
+- The third argument is the number of training steps (default 10 000). It cannot be changed
+  during a run; stop it (`Ctrl-C`) and start again into a new output folder.
 - A checkpoint is written every 1000 steps (`SAVE_EVERY`), the last 2 are kept (`SAVE_LIMIT`).
-  Each checkpoint with optimizer state is ~25 GB.
+  Each checkpoint with optimizer state is ~25 GB, so keep enough free disk
+  (`df -h /data`). Set them before the command, e.g. a short run that saves every 500 steps
+  and keeps the last 3:
+
+  ```bash
+  SAVE_EVERY=500 SAVE_LIMIT=3 train/train.sh /data/prepared/pick-cube-v1 /data/runs/pick-cube-001 2000
+  ```
+
+  Checkpoints land in `<output-dir>/checkpoint-<step>/`.
 - Watch the loss: `WANDB=1 train/train.sh ...` (after `wandb login`), or the console log.
 
 The trained model is `<output-dir>/` itself (`config.json`, `model-*.safetensors`,
