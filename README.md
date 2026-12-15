@@ -50,9 +50,17 @@ Rules that matter for training:
 - discard (`d`) every failed or sloppy demonstration — there is no later cleaning step,
 - 50–100 good episodes is a reasonable first target for one task.
 
+When the campaign is done, finalize it in the recorder console (`f`, `y`, then `q`) and
+check the episode count on the robot:
+
+```bash
+wc -l /data/g2-recorder/datasets/pick-cube-v1/meta/episodes.jsonl
+```
+
 Copy the finished dataset to the workstation:
 
 ```bash
+mkdir -p /data/datasets
 rsync -a agi@<robot-ip>:/data/g2-recorder/datasets/pick-cube-v1 /data/datasets/
 ```
 
@@ -69,7 +77,12 @@ statistics, and writes `meta/g2_deploy.json` (start pose + action ranges for the
 
 ## 3. Train (workstation)
 
+Run it inside `tmux`, so a closed SSH session does not kill the run (`Ctrl-b d` detaches,
+`tmux attach -t train` comes back):
+
 ```bash
+nvidia-smi                       # the GPU must be free
+tmux new -s train
 train/train.sh /data/prepared/pick-cube-v1 /data/runs/pick-cube-001 10000
 ```
 
@@ -80,7 +93,6 @@ train/train.sh /data/prepared/pick-cube-v1 /data/runs/pick-cube-001 10000
 - A checkpoint is written every 1000 steps (`SAVE_EVERY`), the last 2 are kept (`SAVE_LIMIT`).
   Each checkpoint with optimizer state is ~25 GB.
 - Watch the loss: `WANDB=1 train/train.sh ...` (after `wandb login`), or the console log.
-- Run it inside `tmux` so a closed SSH session does not kill the run.
 
 The trained model is `<output-dir>/` itself (`config.json`, `model-*.safetensors`,
 `experiment_cfg/`, `processor_config.json`, `g2_deploy.json`).
@@ -100,8 +112,14 @@ after copying `g2_deploy.json` into it.
 One-time, on the robot (the venv must use the robot's system Python, which the GDK is built for):
 
 ```bash
-cd ~/g2-groot/runner && uv venv --python /usr/bin/python3 && uv sync
+cd /data/workspace
+git clone <this repo> g2-groot
+cd g2-groot/runner && uv venv --python /usr/bin/python3 && uv sync
 ```
+
+Run `git` and `curl` in a terminal where `/home/agi/app/env.sh` is **not** sourced: its
+libraries break them (*symbol lookup error*). In a terminal where it is, prefix them:
+`env -u LD_LIBRARY_PATH git pull`.
 
 Every session:
 
@@ -111,6 +129,7 @@ Every session:
    to the current pose:
 
    ```bash
+   cd /data/workspace/g2-groot/runner
    source /home/agi/app/env.sh
    uv run python g2_runner.py --server http://<workstation-ip>:8100 --dry-run
    ```
@@ -118,13 +137,15 @@ Every session:
 4. For real, hand on the emergency stop:
 
    ```bash
-   uv run python g2_runner.py --server http://<workstation-ip>:8100
+   uv run python g2_runner.py --server http://<workstation-ip>:8100 --goto-start
    ```
+
+   `--goto-start` first moves the arms slowly to the training start pose; leave it out if
+   the robot is already there.
 
    `Enter` pauses/resumes (robot holds), `q` + `Enter` or `Ctrl+C` stops.
 
-Useful options: `--goto-start` (move the arms to the start pose slowly first),
-`--instruction "..."` (only needed when the model was trained on several tasks),
+Useful options: `--instruction "..."` (only needed when the model was trained on several tasks),
 `--gripper-type ctek90d` (non-Omnipicker gripper), `--max-joint-delta 0.03` (slower).
 `uv run python g2_runner.py --help` lists the safety limits.
 
