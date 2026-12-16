@@ -163,6 +163,84 @@ The runner refuses to start when the robot is not at the training start pose, an
 itself on a stale camera, repeated implausible chunks, or a server error — the robot then
 holds its position.
 
+## 6. Alternative: run the policy on the robot's Jetson Thor (no workstation)
+
+Instead of serving from the workstation (step 4), the trained model can be served on the
+robot's own NVIDIA Jetson Thor. Training still happens on the workstation; only the
+finished model is copied to the robot. No network latency, and the robot runs without the
+workstation. Not yet tested on a G2: check the dry-run latency before moving the robot.
+
+**Requirements on the Thor**
+
+```bash
+uname -m                        # aarch64
+cat /etc/nv_tegra_release       # must say R39 (JetPack 7.2) — GR00T supports no older JetPack
+df -h /data                     # ~40 GB free for the GR00T env + the model
+```
+
+With an older JetPack (e.g. R38), GR00T cannot be installed on the Thor; keep serving from
+the workstation. Updating JetPack on the robot is AgiBot's business, ask them first.
+
+**One-time setup on the Thor** (needs sudo; as user agi, in a terminal **without**
+`/home/agi/app/env.sh` sourced — its libraries clash with PyTorch):
+
+```bash
+cd /data/workspace/g2-groot      # the runner's clone from step 5
+git clone https://github.com/NVIDIA/Isaac-GR00T third_party/Isaac-GR00T
+cd third_party/Isaac-GR00T
+git checkout --detach 51d4c89f72fda44cbf77285c6a8114b52676b8a1   # same commit as training
+bash scripts/deployment/thor/install_deps.sh                     # JetPack 7.2 stack, ~30–60 min
+uv pip install --python .venv/bin/python fastapi uvicorn msgpack msgpack-numpy
+.venv/bin/hf auth login                                          # same HF token as the workstation
+```
+
+Never run `uv sync` or `uv run` inside `third_party/Isaac-GR00T` on the Thor: it replaces
+the Thor environment with the x86 one. If it happened, run `install_deps.sh` again.
+
+**Copy the trained model** (on the workstation; without the `checkpoint-*` folders, which
+carry ~25 GB of optimizer state each):
+
+```bash
+rsync -a --exclude 'checkpoint-*' /data/runs/pick-cube-001/ agi@<robot-ip>:/data/models/pick-cube-001/
+```
+
+To deploy an intermediate checkpoint instead, copy `checkpoint-5000/` with
+`g2_deploy.json` from the run folder put into it (as in step 4).
+
+**Every session**
+
+Terminal A, policy server (no env.sh; inside `tmux` so it survives a closed SSH session):
+
+```bash
+cd /data/workspace/g2-groot/third_party/Isaac-GR00T
+source .venv/bin/activate && source scripts/activate_thor.sh
+cd /data/workspace/g2-groot
+serve/serve.sh /data/models/pick-cube-001 --host 127.0.0.1    # robot-local only
+curl http://127.0.0.1:8100/health                              # ready after ~1–2 min
+```
+
+Terminal B, runner (with env.sh, exactly as in step 5, but against the local server):
+
+```bash
+cd /data/workspace/g2-groot/runner
+source /home/agi/app/env.sh
+uv run python g2_runner.py --server http://127.0.0.1:8100 --dry-run
+uv run python g2_runner.py --server http://127.0.0.1:8100 --goto-start   # for real, hand on the e-stop
+```
+
+All the safety steps of step 5 apply (stop VR teleop, start pose, dry run first).
+
+If the robot's Thor is a separate computer from the one that runs the GDK (check with
+`hostname -I` on both), start the server with `--host 0.0.0.0` and point the runner at the
+Thor's address instead of `127.0.0.1`.
+
+**Speed.** NVIDIA measures ~113 ms per inference on AGX Thor (PyTorch, 1 camera); with
+the G2's 3 cameras expect more, and the Thor's GPU is shared with the robot's own
+software. Read the latency in the dry run: if it is above ~120 ms, raise
+`--prefetch-lead` (e.g. 6–8) so the next chunk is requested earlier. NVIDIA's TensorRT
+build (`scripts/deployment/README.md` in Isaac-GR00T) is faster but is not wired into
+this server.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
