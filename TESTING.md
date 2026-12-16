@@ -102,13 +102,19 @@ Phase 1 does not involve the network and is not repeated.
 
 ### Set up the cable link (temporary, gone after a reboot)
 
-1. Connect the workstation to the robot's **external/service Ethernet port** (ask AgiBot
-   which one if unsure; never unplug the robot's internal cables).
+1. Connect the workstation with a **USB-Ethernet adapter on the robot** (USB 3, ≥ 1 Gbit).
+   On the G2, every built-in wired interface is robot-internal and must not be used:
+   `mgbe*`/`xfi*` (internal network, `10.42.x.x`), `ecat*` (EtherCAT motor buses), `can*`,
+   `pad`. The robot's only external link is `wlan0`. Ask AgiBot if a dedicated service port
+   exists; it would show up like the adapter, as a new interface.
 2. Find the interface names and pick a subnet that neither machine uses yet:
 
    ```bash
    ip -br addr          # on both machines: note the cable's interface (state UP after plugging in)
    ```
+
+   On the robot, compare before and after plugging in the adapter: use **only the new
+   interface** (usually `enx…`). No new interface: stop, never use an existing one.
 
    The examples use `10.77.0.0/24`; choose another one if `ip -br addr` already shows it.
 3. Give both ends an address (temporary, nothing is written to the network config):
@@ -116,7 +122,7 @@ Phase 1 does not involve the network and is not repeated.
    ```bash
    # workstation (interface e.g. enp5s0)
    sudo ip addr add 10.77.0.1/24 dev <ws-interface>
-   # robot (interface e.g. eth1)
+   # robot (the adapter's new interface, e.g. enx00e04c680123)
    sudo ip addr add 10.77.0.2/24 dev <robot-interface>
    ```
 
