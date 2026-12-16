@@ -559,6 +559,9 @@ def main() -> None:
     horizon = int(health["action_horizon"])
     log.info("policy server ok: %s (horizon %d, %s)", health["checkpoint"], horizon,
              f"{health.get('denoising_steps')} denoising steps")
+    if health.get("rtc") is False and args.rtc:
+        log.info("server has no RTC (chunk inpainting): chunks are played without it")
+        args.rtc = False
     if not 0 <= args.prefetch_lead <= horizon - args.execute_steps:
         sys.exit("--prefetch-lead + --execute-steps must not exceed the action horizon")
     if not args.instruction:

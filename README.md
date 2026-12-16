@@ -18,6 +18,7 @@ G2 + VR teleop ──► g2-recorder ──► dataset (LeRobot v2.1)
 | `train/` | GPU workstation | Dataset preparation + fine-tuning |
 | `serve/` | GPU workstation | Policy server (HTTP, port 8100) |
 | `runner/` | G2 robot | Reads cameras + joints, asks the server for actions, moves the robot |
+| `pi05/` | GPU workstation | Alternative model: π0.5 (openpi) training + server, same runner (see step 7) |
 
 Requirements: workstation with an NVIDIA GPU ≥ 48 GB for training (RTX 6000 Ada ✓),
 Ubuntu 22.04/24.04, NVIDIA driver with CUDA ≥ 12.8, `uv`, `git`, `git-lfs`, `ffmpeg`,
@@ -261,6 +262,70 @@ software. Read the latency in the dry run: if it is above ~120 ms, raise
 build (`scripts/deployment/README.md` in Isaac-GR00T) is faster but is not wired into
 this server.
 
+## 7. Alternative model: π0.5 (openpi)
+
+The same recordings can train **π0.5** from Physical Intelligence's
+[openpi](https://github.com/Physical-Intelligence/openpi) instead of GR00T. openpi reads
+the LeRobot v2.1 dataset directly; nothing in openpi is modified. Its server speaks the
+same API as the GR00T server, so the runner and all of step 5 stay as they are.
+
+| | GR00T N1.7 (steps 0–5) | π0.5 (this step) |
+|---|---|---|
+| Framework | PyTorch, `third_party/Isaac-GR00T` | JAX, `third_party/openpi` (separate env) |
+| Fine-tuning on 48 GB | full | **LoRA** (full fine-tuning needs ~70 GB+) |
+| Chunk | 16 steps | 30 steps (1 s), `--action-horizon` |
+| Arms / grippers | relative / absolute | relative / absolute |
+| RTC (chunk inpainting) | yes | no — the runner plays chunks without it |
+| Weights license | NVIDIA Open Model License | Gemma Terms of Use (see License) |
+
+**One-time setup** (workstation; the environment is ~8 GB, keep ~30 GB free):
+
+```bash
+scripts/setup_pi05.sh
+```
+
+**Prepare** — the same prepared copy as for GR00T (step 2); a folder already prepared for
+GR00T works as is. Without the GR00T env, run it with the openpi Python and skip the
+GR00T statistics (π0.5 computes its own):
+
+```bash
+third_party/openpi/.venv/bin/python train/prepare_dataset.py \
+    --src /data/datasets/pick-cube-v1 --out /data/prepared/pick-cube-v1 --skip-stats
+```
+
+**Train** (inside `tmux`; the π0.5 base weights download into `~/.cache/openpi` at the first run):
+
+```bash
+pi05/train.sh /data/prepared/pick-cube-v1 /data/runs/pi05-pick-cube-001 10000
+```
+
+- First computes the normalisation stats, then trains with LoRA, batch 32.
+- Options after the step count: `--batch-size`, `--action-horizon`, `--lr`,
+  `--save-every 1000`, `--keep-every 5000` (checkpoints at multiples are never deleted),
+  `--wandb`, `--full` (full fine-tuning, ≥ 70 GB GPU), `--resume` (continue the run).
+- Writes `<run-dir>/checkpoints/<step>/`, plus `g2_pi05.json` (the run settings) and
+  `g2_deploy.json` (start pose for the runner).
+- One dataset per run.
+
+**Serve** (instead of `serve/serve.sh`; same port and API):
+
+```bash
+pi05/serve.sh /data/runs/pi05-pick-cube-001                 # latest checkpoint
+pi05/serve.sh /data/runs/pi05-pick-cube-001 --step 5000     # a given checkpoint
+curl http://localhost:8100/health                            # ready after load + warm-up
+```
+
+`--denoising-steps` (default 10) trades speed for quality, as in [TESTING.md](TESTING.md).
+
+**Run on the robot**: exactly step 5 (dry run first, then `--goto-start`). The runner
+prints `server has no RTC` and plays the chunks without inpainting. With 30-step chunks
+the default `--execute-steps 8 --prefetch-lead 4` fit; raise `--prefetch-lead` if the
+dry-run latency is above ~120 ms.
+
+The π0.5 path was tested end to end with a tiny stand-in model (prepare → norm stats →
+training → checkpoint → server → runner dry run); real π0.5 training and robot runs have
+not been done yet.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
@@ -283,4 +348,7 @@ Not covered by it, and governed by their own terms:
   Read it before deploying a trained model commercially.
 - **nvidia/Cosmos-Reason2-2B**: the terms you accept on its Hugging Face page.
 - **NVIDIA Isaac-GR00T** source (downloaded by the setup script): Apache-2.0.
+- **openpi** source (downloaded by `scripts/setup_pi05.sh`): Apache-2.0. **π0.5 weights,
+  and models fine-tuned from them**: built on Google's PaliGemma, under the
+  [Gemma Terms of Use](https://ai.google.dev/gemma/terms) (`LICENSE_GEMMA.txt` in openpi).
 - **AgiBot GDK** on the robot: AgiBot's vendor terms.
