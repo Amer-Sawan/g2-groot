@@ -16,6 +16,11 @@ the rest of the ``rtc_overlap_steps`` overlap, and only the tail is denoised fre
 ``_get_action`` mirrors the parent implementation at the pinned Isaac-GR00T commit,
 adding only the previous-chunk injection and options forwarding.
 
+Relative action groups (the G2 arms) are offsets from the joint state at request
+time. Before the previous chunk is inpainted it is re-expressed relative to the new
+request's state; otherwise its frozen steps would be off by however far the robot
+moved between the two requests (a jump at every chunk boundary).
+
 Without ``options`` (or after ``reset_rtc()``) it behaves exactly like Gr00tPolicy.
 """
 
@@ -25,7 +30,8 @@ from typing import Any
 
 import numpy as np
 import torch
-from gr00t.data.types import MessageType
+from gr00t.data.types import ActionRepresentation, MessageType
+from gr00t.data.utils import normalize_values_meanstd, normalize_values_minmax
 from gr00t.policy.gr00t_policy import Gr00tPolicy, _rec_to_dtype
 
 
@@ -39,9 +45,61 @@ class RtcGr00tPolicy(Gr00tPolicy):
     """
 
     _last_action_pred: torch.Tensor | None = None
+    _last_ref_states: dict[str, np.ndarray] | None = None
+    last_rtc_shift: float = 0.0  # max |state change| (rad) the last inpainting corrected for
 
     def reset_rtc(self) -> None:
         self._last_action_pred = None
+        self._last_ref_states = None
+
+    def _relative_groups(self) -> list[tuple[str, str, int, int]]:
+        """(action key, state key, start column, dim) for every relative action group."""
+        sap = self.processor.state_action_processor
+        if not sap.use_relative_action:
+            return []
+        tag = self.embodiment_tag.value
+        cfg = self.modality_configs["action"]
+        out, start = [], 0
+        for key, ac in zip(cfg.modality_keys, cfg.action_configs or [None] * len(cfg.modality_keys)):
+            dim = int(sap.norm_params[tag]["action"][key]["dim"].item())
+            if ac is not None and ac.rep == ActionRepresentation.RELATIVE:
+                out.append((key, ac.state_key or key, start, dim))
+            start += dim
+        return out
+
+    def _ref_states(self, states: list[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
+        """Reference state per relative group, (B, D): the last state step, as GR00T uses."""
+        return {
+            skey: np.stack([np.asarray(s[skey])[-1] for s in states]).astype(np.float64)
+            for _, skey, _, _ in self._relative_groups()
+        }
+
+    def _shift_prev(self, prev: torch.Tensor, new_ref: dict[str, np.ndarray]) -> torch.Tensor:
+        """Re-express the previous normalized chunk relative to the new reference state.
+
+        Joint relative actions are ``target - ref`` and normalization is affine, so the
+        shift is ``norm(-(ref_new - ref_old)) - norm(0)`` per group, per step.
+        """
+        prev = prev.clone()
+        self.last_rtc_shift = 0.0
+        if not self._last_ref_states:
+            return prev
+        sap = self.processor.state_action_processor
+        tag = self.embodiment_tag.value
+        horizon = len(self.modality_configs["action"].delta_indices)
+        meanstd = self.modality_configs["action"].mean_std_embedding_keys or []
+        for key, skey, start, dim in self._relative_groups():
+            delta = new_ref[skey] - self._last_ref_states[skey]  # (B, D)
+            self.last_rtc_shift = max(self.last_rtc_shift, float(np.abs(delta).max()))
+            params = sap.norm_params[tag]["action"][key]
+            norm = normalize_values_meanstd if key in meanstd else normalize_values_minmax
+            for b in range(delta.shape[0]):
+                moved = np.tile(-delta[b], (horizon, 1))
+                shift = norm(moved, params) - norm(np.zeros_like(moved), params)  # (T, D)
+                prev[b, :horizon, start : start + dim] += torch.as_tensor(
+                    shift, dtype=prev.dtype, device=prev.device
+                )
+        return prev
 
     @property
     def denoising_steps(self) -> int:
@@ -69,11 +127,14 @@ class RtcGr00tPolicy(Gr00tPolicy):
         collated_inputs = _rec_to_dtype(collated_inputs, dtype=torch.bfloat16)
 
         model_options: dict[str, Any] | None = None
+        self.last_rtc_shift = 0.0
         rtc_active = False
         if options and "rtc_overlap_steps" in options and self._last_action_pred is not None:
             action_horizon = len(self.modality_configs["action"].delta_indices)
             assert options["rtc_frozen_steps"] < options["rtc_overlap_steps"] <= action_horizon
-            collated_inputs["inputs"]["action"] = self._last_action_pred
+            collated_inputs["inputs"]["action"] = self._shift_prev(
+                self._last_action_pred, self._ref_states(states)
+            )
             model_options = {
                 "action_horizon": action_horizon,
                 "rtc_overlap_steps": options["rtc_overlap_steps"],
@@ -86,6 +147,7 @@ class RtcGr00tPolicy(Gr00tPolicy):
             model_pred = self.model.get_action(**collated_inputs, options=model_options)
         normalized_action = model_pred["action_pred"].float()
         self._last_action_pred = normalized_action.clone()
+        self._last_ref_states = self._ref_states(states)
 
         batched_states = {}
         for k in self.modality_configs["state"].modality_keys:

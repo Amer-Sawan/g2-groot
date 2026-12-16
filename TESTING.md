@@ -14,6 +14,8 @@ uses existing options; no code changes are needed.
 | Action chunk: steps played per request | runner | `--execute-steps N` | 8 (of the horizon, see `horizon` in the runner log) |
 | Prefetch: how early the next chunk is requested | runner | `--prefetch-lead N` | 4 ticks = 133 ms at 30 Hz |
 | RTC (blends each new chunk into the running one) | runner | `--no-rtc` to turn it off | on |
+| RTC blend after the frozen steps (lower = keep more of the old chunk) | runner | `--rtc-ramp-rate X` | 5.0 |
+| Log every chunk (latency, boundary jump) | runner | `--verbose` | every 10th chunk |
 | Speed limit | runner | `--max-joint-delta` | 0.05 rad per tick |
 | Model version | server | serve `checkpoint-N` instead of the final model | final |
 
@@ -90,8 +92,32 @@ configuration.
 | D | default | `--execute-steps 12` (if the horizon allows) | smoother, less reactive |
 | E | `--denoising-steps 2` | base | faster inference — does quality drop? |
 | F | `checkpoint-5000` | base | earlier checkpoint vs. final model |
+| G | default | `--rtc-ramp-rate 2` | keeps more of the old chunk: smoother changes |
+| H | default | `--rtc-ramp-rate 10` | follows the new chunk sooner: more reactive |
 
 Film each configuration with a phone: jerks at chunk boundaries are easier to see on video.
+
+Run the runner with `--verbose` and read these log lines:
+
+- `boundary jump X rad` (runner, every chunk): how far the first step of the new chunk is
+  from the last command. With RTC working it stays close to the normal per-tick motion
+  (a few hundredths of a rad). Large values at every chunk point to a chunk-blending problem.
+- `chunk N late: K ticks after the request` (runner): the chunk arrived after
+  `--prefetch-lead`. The runner skips the steps whose time has passed, but if a chunk comes
+  later than the old chunk lasts, the robot holds and then catches up. Frequent late chunks:
+  raise `--prefetch-lead` or use the cable (phase 5).
+- `rtc state shift X rad` (server, every `/act`): how far the arms moved between two
+  requests. The server shifts the previous chunk by this amount before blending it in
+  (arm actions are relative to the state at request time).
+- The runner prints `(N late)` when it stops.
+
+What the jitter looks like tells you where it comes from:
+
+| Looks like | Likely cause | Try |
+|---|---|---|
+| A jerk about 4×/s (every `--execute-steps` ticks) | chunk changes | check `boundary jump` and `late`; G/H; larger `--prefetch-lead` |
+| Constant fine buzz | 30 Hz step-wise servo commands, uneven loop timing | lower `--max-joint-delta`; robot-side smoothing |
+| Random, uneven motion | the model | more or cleaner demonstrations; an earlier/later checkpoint (F) |
 
 ## Phase 5: the same tests over an Ethernet cable instead of WLAN
 

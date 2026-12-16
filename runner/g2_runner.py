@@ -369,6 +369,9 @@ class Runner:
         self.pending: Future | None = None
         self.steps: np.ndarray | None = None
         self.play = 0
+        self.tick = 0  # loop ticks since start
+        self.request_tick = 0  # tick at which the pending request was sent
+        self.late = 0  # chunks that arrived after their prefetch lead
         self.stale_cache = True
         self.rejections = 0
         self.chunks = 0
@@ -380,7 +383,7 @@ class Runner:
         overlap = horizon - args.execute_steps
         self.rtc = (
             {"rtc_overlap_steps": overlap, "rtc_frozen_steps": args.prefetch_lead,
-             "rtc_ramp_rate": 5.0}
+             "rtc_ramp_rate": args.rtc_ramp_rate}
             if args.rtc and 0 < args.prefetch_lead < overlap else None
         )
 
@@ -403,6 +406,7 @@ class Runner:
             t0 = time.perf_counter()
             return self.client.predict(obs, rtc, reset), (time.perf_counter() - t0) * 1e3
 
+        self.request_tick = self.tick
         self.pending = self.executor.submit(predict)
 
     def _adopt(self) -> None:
@@ -419,14 +423,24 @@ class Runner:
             return
         self.rejections = 0
         was_holding = self.steps is None
+        # The chunk's step 0 belongs to the tick the request was sent: skip the steps
+        # whose time has passed (normally exactly --prefetch-lead; more if it came late).
+        elapsed = self.tick - self.request_tick
+        if not was_holding and elapsed > self.args.prefetch_lead:
+            self.late += 1
+            log.warning("chunk %d late: %d ticks after the request (lead %d, %.0f ms) — "
+                        "raise --prefetch-lead", self.chunks, elapsed, self.args.prefetch_lead,
+                        latency)
         self.steps = chunk
-        self.play = 0 if was_holding else self.args.prefetch_lead
-        if self.args.dry_run or self.chunks % 10 == 1:
-            arms = chunk[:, ARM_COLS]
-            now = np.array([self.last[n] for n in ARM_SLOTS])
-            log.info("chunk %d  %.0f ms  max |target-now| %.3f rad  grippers L %.3f R %.3f",
-                     self.chunks, latency, float(np.abs(arms - now).max()),
-                     chunk[0, 7], chunk[0, 15])
+        self.play = 0 if was_holding else min(elapsed, len(chunk) - 1)
+        arms = chunk[:, ARM_COLS]
+        now = np.array([self.last[n] for n in ARM_SLOTS])
+        # jump = how far the first step played from this chunk is from the last command
+        jump = float(np.abs(arms[self.play] - now).max())
+        if self.args.dry_run or self.args.verbose or self.chunks % 10 == 1:
+            log.info("chunk %d  %.0f ms  boundary jump %.3f rad  max |target-now| %.3f rad  "
+                     "grippers L %.3f R %.3f", self.chunks, latency, jump,
+                     float(np.abs(arms - now).max()), chunk[0, 7], chunk[0, 15])
 
     def _command(self) -> None:
         if self.steps is None:
@@ -461,6 +475,7 @@ class Runner:
             log.info("resumed from the current pose")
 
     def _tick(self) -> None:
+        self.tick += 1
         age = self.cameras.oldest_age()
         if age > self.limits.frame_max_age:
             raise RuntimeError(f"stale camera frame ({age:.2f} s old)")
@@ -502,7 +517,8 @@ class Runner:
         finally:
             self.cameras.stop()
             self.executor.shutdown(wait=False, cancel_futures=True)
-            log.info("stopped after %d chunks — robot holds its last position", self.chunks)
+            log.info("stopped after %d chunks (%d late) — robot holds its last position",
+                     self.chunks, self.late)
 
 
 # ------------------------------------------------------------------------ main
@@ -537,6 +553,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--prefetch-lead", type=int, default=4,
                    help="request the next chunk this many ticks early (covers inference latency)")
     p.add_argument("--no-rtc", dest="rtc", action="store_false", help="disable chunk inpainting")
+    p.add_argument("--rtc-ramp-rate", type=float, default=5.0,
+                   help="RTC blend after the frozen steps: lower = keep more of the old chunk")
+    p.add_argument("--verbose", action="store_true",
+                   help="log every chunk (latency, boundary jump), not every 10th")
     p.add_argument("--max-step-delta", type=float, default=0.3)
     p.add_argument("--max-joint-delta", type=float, default=0.05, help="rad per tick (30 Hz)")
     p.add_argument("--max-rejections", type=int, default=3)

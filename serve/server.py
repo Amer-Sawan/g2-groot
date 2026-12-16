@@ -186,7 +186,8 @@ def build_app(policy: RtcGr00tPolicy, checkpoint: str) -> FastAPI:
 
         state = np.asarray(payload["state"], dtype=np.float32)
         actions = assemble_actions(chunk, state, action_horizon)
-        log.info("/act %.0f ms  actions %s", latency_ms, actions.shape)
+        log.info("/act %.0f ms  actions %s  rtc state shift %.3f rad", latency_ms,
+                 actions.shape, getattr(policy, "last_rtc_shift", 0.0))
         packed = msgpack.packb({"actions": actions}, default=msgpack_numpy.encode)
         return Response(content=packed, media_type="application/msgpack")
 
