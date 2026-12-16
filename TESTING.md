@@ -40,10 +40,11 @@ Terminal 2, the runner with a synthetic robot:
 
 ```bash
 cd runner && uv sync
-uv run python g2_runner.py --server http://localhost:8100 --mock --dry-run
+uv run python g2_runner.py --server http://localhost:8100 --mock --dry-run --verbose
 ```
 
-Let it run ~30 s, `Ctrl-C`. Read `chunk N  XX ms` in the runner and `/act XX ms` in the
+`--verbose` logs every chunk (default: every 10th). Let it run ~30 s, `Ctrl-C`. Read
+`chunk N  XX ms` in the runner and `/act XX ms` in the
 server log. Repeat with the server restarted with `--denoising-steps 2`, `4` and `8`.
 
 **Result:** pure GPU latency per denoising setting.
@@ -54,7 +55,7 @@ The same mock run **from the robot** measures network + inference:
 
 ```bash
 cd /data/workspace/g2-groot/runner
-uv run python g2_runner.py --server http://<workstation-ip>:8100 --mock --dry-run
+uv run python g2_runner.py --server http://<workstation-ip>:8100 --mock --dry-run --verbose
 ```
 
 Network cost = this latency − the phase 1 latency. Above ~30 ms or jumpy: use a cable
@@ -66,14 +67,17 @@ Robot at the start pose, VR teleop off:
 
 ```bash
 source /home/agi/app/env.sh
-uv run python g2_runner.py --server http://<workstation-ip>:8100 --dry-run
+uv run python g2_runner.py --server http://<workstation-ip>:8100 --dry-run --verbose
 ```
 
 Check:
 
 - latency stable and inside the prefetch budget,
 - `max |target-now|` small (< ~0.1 rad) at the start pose,
-- no `chunk rejected` lines.
+- no `chunk rejected` lines,
+- no `chunk N late` lines (the runner prints `(N late)` when it stops),
+- `boundary jump` small (a few hundredths of a rad) and `rtc state shift` in the server
+  log near 0: in a dry run the arms do not move.
 
 Choose `--prefetch-lead` from the measured latency (e.g. 120 ms → 5). This is the **base
 configuration** for phase 4.
@@ -82,11 +86,20 @@ configuration** for phase 4.
 
 Same object position, same start pose, `--goto-start` every run, someone at the emergency
 stop. **Dry-run each new configuration once before its real run.** 5 trials per
-configuration.
+configuration. Base command (config A; the other configs change one option):
+
+```bash
+source /home/agi/app/env.sh
+uv run python g2_runner.py --server http://<workstation-ip>:8100 --goto-start --verbose \
+    --prefetch-lead <from phase 3> --execute-steps 8 --rtc-ramp-rate 5
+```
+
+Keep `--verbose` on for every run and note the largest `boundary jump` and the `late`
+count for the results table.
 
 | # | Server | Runner | What you learn |
 |---|---|---|---|
-| A | default | base config (RTC on, execute 8) | baseline |
+| A | default | base config (RTC on, execute 8, ramp rate 5) | baseline |
 | B | default | `--no-rtc` | how much RTC smooths the chunk transitions |
 | C | default | `--execute-steps 4` | more reactive, more requests |
 | D | default | `--execute-steps 12` (if the horizon allows) | smoother, less reactive |
@@ -173,8 +186,8 @@ Everything as in the phase above, only the server address changes to `http://10.
 
 | Repeat | Command (robot) | Compare with |
 |---|---|---|
-| 2 (network, mock) | `uv run python g2_runner.py --server http://10.77.0.1:8100 --mock --dry-run` | phase 2 over WLAN |
-| 3 (dry run) | `uv run python g2_runner.py --server http://10.77.0.1:8100 --dry-run` | phase 3 over WLAN |
+| 2 (network, mock) | `uv run python g2_runner.py --server http://10.77.0.1:8100 --mock --dry-run --verbose` | phase 2 over WLAN |
+| 3 (dry run) | `uv run python g2_runner.py --server http://10.77.0.1:8100 --dry-run --verbose` | phase 3 over WLAN |
 | 4-A (real, base config) | base config with `--server http://10.77.0.1:8100` | A over WLAN |
 | 4-B (real, no RTC) | `--no-rtc` with `--server http://10.77.0.1:8100` | B over WLAN |
 
@@ -205,26 +218,28 @@ Phases 1–3:
 | denoising 4 | robot, mock | | | |
 | denoising 4 | robot, dry run | | | |
 
-Chosen base configuration: `--prefetch-lead ___`  `--execute-steps ___`  denoising `___`
+Chosen base configuration: `--prefetch-lead ___`  `--execute-steps ___`  `--rtc-ramp-rate ___`  denoising `___`
 
 Phase 4 (success: y/n; smoothness 1 = jerky … 5 = smooth):
 
-| Config | Trial | Success | Time (s) | Smoothness | Max latency (ms) | Rejections | Stop / notes |
-|---|---|---|---|---|---|---|---|
-| A | 1 | | | | | | |
-| A | 2 | | | | | | |
-| A | 3 | | | | | | |
-| A | 4 | | | | | | |
-| A | 5 | | | | | | |
-| B | 1 | | | | | | |
-| B | 2 | | | | | | |
-| B | 3 | | | | | | |
-| B | 4 | | | | | | |
-| B | 5 | | | | | | |
-| C | 1–5 | | | | | | |
-| D | 1–5 | | | | | | |
-| E | 1–5 | | | | | | |
-| F | 1–5 | | | | | | |
+| Config | Trial | Success | Time (s) | Smoothness | Max latency (ms) | Max boundary jump (rad) | Late chunks | Rejections | Stop / notes |
+|---|---|---|---|---|---|---|---|---|---|
+| A | 1 | | | | | | | | |
+| A | 2 | | | | | | | | |
+| A | 3 | | | | | | | | |
+| A | 4 | | | | | | | | |
+| A | 5 | | | | | | | | |
+| B | 1 | | | | | | | | |
+| B | 2 | | | | | | | | |
+| B | 3 | | | | | | | | |
+| B | 4 | | | | | | | | |
+| B | 5 | | | | | | | | |
+| C | 1–5 | | | | | | | | |
+| D | 1–5 | | | | | | | | |
+| E | 1–5 | | | | | | | | |
+| F | 1–5 | | | | | | | | |
+| G | 1–5 | | | | | | | | |
+| H | 1–5 | | | | | | | | |
 
 Phase 5, WLAN vs Ethernet:
 
@@ -234,8 +249,10 @@ Phase 5, WLAN vs Ethernet:
 | Phase 2 mock latency avg / max (ms) | | |
 | Phase 3 dry-run latency avg / max (ms) | | |
 | Phase 3 rejections | | |
+| Phase 3 late chunks | | |
+| A: max boundary jump (rad) | | |
 | A: successes / 5, avg smoothness | | |
 | B: successes / 5, avg smoothness | | |
 
 Suggested order: phases 1–3 (~30 min), then A and B (RTC is the most visible difference),
-then the phase 5 cable comparison, then C/D, then E/F.
+then G/H (RTC ramp rate), then the phase 5 cable comparison, then C/D, then E/F.
