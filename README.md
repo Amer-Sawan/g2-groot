@@ -185,16 +185,21 @@ the workstation. Updating JetPack on the robot is AgiBot's business, ask them fi
 PyTorch, hence the `unset`):
 
 ```bash
+tmux new -s install              # the installer runs 30–60 min; survives a dropped SSH session
 unset LD_LIBRARY_PATH PYTHONPATH
 cd /data/workspace/g2-groot      # the runner's clone from step 5
 git clone https://github.com/NVIDIA/Isaac-GR00T third_party/Isaac-GR00T
 cd third_party/Isaac-GR00T
 git checkout --detach 51d4c89f72fda44cbf77285c6a8114b52676b8a1   # same commit as training
-bash scripts/deployment/thor/install_deps.sh                     # JetPack 7.2 stack, ~30–60 min
+bash scripts/deployment/thor/install_deps.sh 2>&1 | tee ~/gr00t-install.log   # JetPack 7.2 stack
 uv pip install --python .venv/bin/python fastapi uvicorn msgpack msgpack-numpy   # server packages
 .venv/bin/python -c "import msgpack, msgpack_numpy, fastapi, uvicorn, torch, gr00t; print('ok, CUDA:', torch.cuda.is_available())"
 .venv/bin/hf auth login                                          # same HF token as the workstation
 ```
+
+The check must print `ok, CUDA: True`. `No module named 'torch'` means `install_deps.sh`
+did not finish: run it again and read `~/gr00t-install.log`. Run the `uv pip install` line
+again after every `install_deps.sh` run.
 
 Never run `uv sync` or `uv run` inside `third_party/Isaac-GR00T` on the Thor: it replaces
 the Thor environment with the x86 one. If it happened, run `install_deps.sh` again.
