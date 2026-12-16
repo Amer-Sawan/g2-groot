@@ -159,6 +159,9 @@ Useful options: `--instruction "..."` (only needed when the model was trained on
 `--gripper-type ctek90d` (non-Omnipicker gripper), `--max-joint-delta 0.03` (slower).
 `uv run python g2_runner.py --help` lists the safety limits.
 
+To measure latency and tune action chunks, RTC and denoising steps, follow
+[TESTING.md](TESTING.md).
+
 The runner refuses to start when the robot is not at the training start pose, and stops by
 itself on a stale camera, repeated implausible chunks, or a server error — the robot then
 holds its position.
