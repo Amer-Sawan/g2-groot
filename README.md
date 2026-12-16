@@ -278,13 +278,26 @@ same API as the GR00T server, so the runner and all of step 5 stay as they are.
 | RTC (chunk inpainting) | yes | no — the runner plays chunks without it |
 | Weights license | NVIDIA Open Model License | Gemma Terms of Use (see License) |
 
-**One-time setup** (workstation; the environment is ~8 GB, keep ~30 GB free):
+**1. One-time setup** (workstation; the environment is ~8 GB, keep ~30 GB free):
 
 ```bash
+cd g2-groot && git pull
+nvidia-smi                       # the GPU must be free
+df -h /data                      # ~30 GB+ free
 scripts/setup_pi05.sh
 ```
 
-**Prepare** — the same prepared copy as for GR00T (step 2); a folder already prepared for
+It ends with `jax … | devices: [CudaDevice(id=0)]`. Only `CpuDevice` means JAX does not
+see the GPU (driver/CUDA 12 problem): fix that before training.
+
+**2. Copy the dataset** from the robot (as in step 1):
+
+```bash
+mkdir -p /data/datasets
+rsync -a agi@<robot-ip>:/data/g2-recorder/datasets/pick-cube-v1 /data/datasets/
+```
+
+**3. Prepare** — the same prepared copy as for GR00T (step 2); a folder already prepared for
 GR00T works as is. Without the GR00T env, run it with the openpi Python and skip the
 GR00T statistics (π0.5 computes its own):
 
@@ -293,11 +306,23 @@ third_party/openpi/.venv/bin/python train/prepare_dataset.py \
     --src /data/datasets/pick-cube-v1 --out /data/prepared/pick-cube-v1 --skip-stats
 ```
 
-**Train** (inside `tmux`; the π0.5 base weights download into `~/.cache/openpi` at the first run):
+**4. Train** inside `tmux`, so a closed SSH session does not stop it (`Ctrl-b d` detaches,
+`tmux attach -t train` comes back):
 
 ```bash
+tmux new -s train
 pi05/train.sh /data/prepared/pick-cube-v1 /data/runs/pi05-pick-cube-001 10000
 ```
+
+What you see, in order:
+
+1. `computing norm stats -> …/norm_stats.json` (once per run),
+2. the π0.5 base weights download into `~/.cache/openpi` (first run only),
+3. `Step N: grad_norm=…, loss=…` every 100 steps; the loss should go down,
+4. a checkpoint every 1000 steps under `<run-dir>/checkpoints/<step>/`,
+5. `done: <run-dir>`.
+
+For a first end-to-end test use `2000` steps instead of `10000`.
 
 - First computes the normalisation stats, then trains with LoRA, batch 32.
 - Options after the step count: `--batch-size`, `--action-horizon`, `--lr`,
@@ -306,8 +331,10 @@ pi05/train.sh /data/prepared/pick-cube-v1 /data/runs/pi05-pick-cube-001 10000
 - Writes `<run-dir>/checkpoints/<step>/`, plus `g2_pi05.json` (the run settings) and
   `g2_deploy.json` (start pose for the runner).
 - One dataset per run.
+- GPU out of memory: add `--batch-size 16` after the step count.
+- `exists and is not empty`: choose a new run folder, or add `--resume` to continue it.
 
-**Serve** (instead of `serve/serve.sh`; same port and API):
+**5. Serve** (instead of `serve/serve.sh`; same port and API):
 
 ```bash
 pi05/serve.sh /data/runs/pi05-pick-cube-001                 # latest checkpoint
@@ -317,7 +344,7 @@ curl http://localhost:8100/health                            # ready after load 
 
 `--denoising-steps` (default 10) trades speed for quality, as in [TESTING.md](TESTING.md).
 
-**Run on the robot**: exactly step 5 (dry run first, then `--goto-start`). The runner
+**6. Run on the robot**: exactly step 5 (dry run first, then `--goto-start`). The runner
 prints `server has no RTC` and plays the chunks without inpainting. With 30-step chunks
 the default `--execute-steps 8 --prefetch-lead 4` fit; raise `--prefetch-lead` if the
 dry-run latency is above ~120 ms.
