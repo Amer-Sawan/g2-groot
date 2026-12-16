@@ -2,7 +2,8 @@
 
 A step-by-step plan to measure and tune a trained policy with the policy server on the GPU
 workstation (README step 4) and the runner on the robot (README step 5). It goes from no
-robot, to a dry run, to real motion, and changes **one thing at a time**. Everything below
+robot, to a dry run, to real motion, and changes **one thing at a time**. Phase 5 repeats the
+network-dependent tests over an Ethernet cable to compare with WLAN. Everything below
 uses existing options; no code changes are needed.
 
 ## The knobs
@@ -92,6 +93,67 @@ configuration.
 
 Film each configuration with a phone: jerks at chunk boundaries are easier to see on video.
 
+## Phase 5: the same tests over an Ethernet cable instead of WLAN
+
+*Question: how much of the latency, jitter and jerkiness comes from the WLAN?*
+Phases 1–4 run over whatever network the robot and workstation share, usually WLAN. This
+phase repeats the network-dependent tests (2, 3 and 4-A/B) over a direct cable and compares.
+Phase 1 does not involve the network and is not repeated.
+
+### Set up the cable link (temporary, gone after a reboot)
+
+1. Connect the workstation to the robot's **external/service Ethernet port** (ask AgiBot
+   which one if unsure; never unplug the robot's internal cables).
+2. Find the interface names and pick a subnet that neither machine uses yet:
+
+   ```bash
+   ip -br addr          # on both machines: note the cable's interface (state UP after plugging in)
+   ```
+
+   The examples use `10.77.0.0/24`; choose another one if `ip -br addr` already shows it.
+3. Give both ends an address (temporary, nothing is written to the network config):
+
+   ```bash
+   # workstation (interface e.g. enp5s0)
+   sudo ip addr add 10.77.0.1/24 dev <ws-interface>
+   # robot (interface e.g. eth1)
+   sudo ip addr add 10.77.0.2/24 dev <robot-interface>
+   ```
+
+   If the robot's port already has an address on a network that reaches the workstation,
+   use that instead and skip this step.
+4. Check the link from the robot, and compare with the WLAN address:
+
+   ```bash
+   ping -c 100 -i 0.05 10.77.0.1            # cable
+   ping -c 100 -i 0.05 <workstation-ip>     # WLAN
+   ```
+
+   Note `avg` and `max` (and `mdev`, the jitter) of the last line for both.
+
+The policy server listens on `0.0.0.0`, so it answers on both networks at once: the runner
+chooses the link by the address in `--server`. Remove the temporary addresses afterwards
+with `sudo ip addr del 10.77.0.X/24 dev <interface>` (or reboot).
+
+### Repeat the tests over the cable
+
+Everything as in the phase above, only the server address changes to `http://10.77.0.1:8100`:
+
+| Repeat | Command (robot) | Compare with |
+|---|---|---|
+| 2 (network, mock) | `uv run python g2_runner.py --server http://10.77.0.1:8100 --mock --dry-run` | phase 2 over WLAN |
+| 3 (dry run) | `uv run python g2_runner.py --server http://10.77.0.1:8100 --dry-run` | phase 3 over WLAN |
+| 4-A (real, base config) | base config with `--server http://10.77.0.1:8100` | A over WLAN |
+| 4-B (real, no RTC) | `--no-rtc` with `--server http://10.77.0.1:8100` | B over WLAN |
+
+With a lower latency over the cable, the phase 3 rule may allow a smaller `--prefetch-lead`;
+keep the WLAN base configuration for the 4-A/B repeats so that only the network changes,
+then optionally try the smaller value as an extra configuration.
+
+**What you learn:** if the cable clearly lowers latency spikes and makes A/B smoother,
+use a cable (or a better WLAN) for deployment; if both are the same, the network is not
+the bottleneck and the remaining jerkiness comes from the model or the settings.
+
 ## Safety for every real run
 
 - VR teleop off, robot at the start pose, someone at the emergency stop.
@@ -132,5 +194,16 @@ Phase 4 (success: y/n; smoothness 1 = jerky … 5 = smooth):
 | E | 1–5 | | | | | | |
 | F | 1–5 | | | | | | |
 
+Phase 5, WLAN vs Ethernet:
+
+| Measurement | WLAN | Ethernet |
+|---|---|---|
+| ping avg / max / mdev (ms) | | |
+| Phase 2 mock latency avg / max (ms) | | |
+| Phase 3 dry-run latency avg / max (ms) | | |
+| Phase 3 rejections | | |
+| A: successes / 5, avg smoothness | | |
+| B: successes / 5, avg smoothness | | |
+
 Suggested order: phases 1–3 (~30 min), then A and B (RTC is the most visible difference),
-then C/D, then E/F.
+then the phase 5 cable comparison, then C/D, then E/F.
