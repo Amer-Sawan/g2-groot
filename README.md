@@ -190,7 +190,8 @@ git clone https://github.com/NVIDIA/Isaac-GR00T third_party/Isaac-GR00T
 cd third_party/Isaac-GR00T
 git checkout --detach 51d4c89f72fda44cbf77285c6a8114b52676b8a1   # same commit as training
 bash scripts/deployment/thor/install_deps.sh                     # JetPack 7.2 stack, ~30–60 min
-uv pip install --python .venv/bin/python fastapi uvicorn msgpack msgpack-numpy
+uv pip install --python .venv/bin/python fastapi uvicorn msgpack msgpack-numpy   # server packages
+.venv/bin/python -c "import msgpack, msgpack_numpy, fastapi, uvicorn, torch, gr00t; print('ok, CUDA:', torch.cuda.is_available())"
 .venv/bin/hf auth login                                          # same HF token as the workstation
 ```
 
@@ -209,14 +210,22 @@ To deploy an intermediate checkpoint instead, copy `checkpoint-5000/` with
 
 **Every session**
 
-Terminal A, policy server (no env.sh; inside `tmux` so it survives a closed SSH session):
+Terminal A, policy server: a **fresh** SSH session where env.sh was never sourced
+(`echo $LD_LIBRARY_PATH | grep -c agi/app` prints 0), inside `tmux` so it survives a
+closed SSH session. It stays in the foreground:
 
 ```bash
+tmux new -s policy
 cd /data/workspace/g2-groot/third_party/Isaac-GR00T
 source .venv/bin/activate && source scripts/activate_thor.sh
 cd /data/workspace/g2-groot
 serve/serve.sh /data/models/pick-cube-001 --host 127.0.0.1    # robot-local only
-curl http://127.0.0.1:8100/health                              # ready after ~1–2 min
+```
+
+Check it from another terminal without env.sh (or detach with `Ctrl-b d`); ready after ~1–2 min:
+
+```bash
+curl http://127.0.0.1:8100/health
 ```
 
 Terminal B, runner (with env.sh, exactly as in step 5, but against the local server):
