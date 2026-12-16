@@ -186,8 +186,9 @@ def build_app(policy: RtcGr00tPolicy, checkpoint: str) -> FastAPI:
 
         state = np.asarray(payload["state"], dtype=np.float32)
         actions = assemble_actions(chunk, state, action_horizon)
-        log.info("/act %.0f ms  actions %s  rtc state shift %.3f rad", latency_ms,
-                 actions.shape, getattr(policy, "last_rtc_shift", 0.0))
+        log.info("/act %.0f ms  actions %s  rtc state shift %.3f rad  rtc clipped %.0f%%%s",
+                 latency_ms, actions.shape, policy.last_rtc_shift,
+                 100 * policy.last_rtc_clipped, " (shift on)" if policy.shift_prev else "")
         packed = msgpack.packb({"actions": actions}, default=msgpack_numpy.encode)
         return Response(content=packed, media_type="application/msgpack")
 
@@ -206,6 +207,10 @@ def main() -> None:
         "--denoising-steps", type=int, default=0,
         help="override the flow-matching steps (default: checkpoint value, typically 4)",
     )
+    p.add_argument(
+        "--rtc-shift", action="store_true",
+        help="experimental: shift the previous chunk to the new state before RTC inpainting",
+    )
     args = p.parse_args()
 
     set_seed(args.seed)
@@ -215,6 +220,7 @@ def main() -> None:
     )
     if args.denoising_steps:
         policy.denoising_steps = args.denoising_steps
+    policy.shift_prev = args.rtc_shift
     log.info("Policy loaded (denoising steps %d), serving on %s:%d",
              policy.denoising_steps, args.host, args.port)
     uvicorn.run(build_app(policy, args.checkpoint), host=args.host, port=args.port)

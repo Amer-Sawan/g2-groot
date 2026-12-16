@@ -17,9 +17,11 @@ the rest of the ``rtc_overlap_steps`` overlap, and only the tail is denoised fre
 adding only the previous-chunk injection and options forwarding.
 
 Relative action groups (the G2 arms) are offsets from the joint state at request
-time. Before the previous chunk is inpainted it is re-expressed relative to the new
-request's state; otherwise its frozen steps would be off by however far the robot
-moved between the two requests (a jump at every chunk boundary).
+time. With ``shift_prev = True`` the previous chunk is re-expressed relative to the new
+request's state before it is inpainted. Off by default: on the G2 it made motion more
+jittery, most likely because the shifted early steps fall outside the per-step
+normalization range and GR00T clips them (``rtc clipped`` in the server log shows how
+often). ``last_rtc_shift`` / ``last_rtc_clipped`` are logged either way.
 
 Without ``options`` (or after ``reset_rtc()``) it behaves exactly like Gr00tPolicy.
 """
@@ -46,7 +48,9 @@ class RtcGr00tPolicy(Gr00tPolicy):
 
     _last_action_pred: torch.Tensor | None = None
     _last_ref_states: dict[str, np.ndarray] | None = None
-    last_rtc_shift: float = 0.0  # max |state change| (rad) the last inpainting corrected for
+    shift_prev: bool = False  # re-express the previous chunk relative to the new state
+    last_rtc_shift: float = 0.0  # max |state change| (rad) between the last two requests
+    last_rtc_clipped: float = 0.0  # share of shifted prefix values outside [-1, 1]
 
     def reset_rtc(self) -> None:
         self._last_action_pred = None
@@ -81,9 +85,10 @@ class RtcGr00tPolicy(Gr00tPolicy):
         shift is ``norm(-(ref_new - ref_old)) - norm(0)`` per group, per step.
         """
         prev = prev.clone()
-        self.last_rtc_shift = 0.0
+        self.last_rtc_shift = self.last_rtc_clipped = 0.0
         if not self._last_ref_states:
             return prev
+        original = prev.clone()
         sap = self.processor.state_action_processor
         tag = self.embodiment_tag.value
         horizon = len(self.modality_configs["action"].delta_indices)
@@ -99,7 +104,9 @@ class RtcGr00tPolicy(Gr00tPolicy):
                 prev[b, :horizon, start : start + dim] += torch.as_tensor(
                     shift, dtype=prev.dtype, device=prev.device
                 )
-        return prev
+        overlap = prev[:, :horizon]
+        self.last_rtc_clipped = float((overlap.abs() > 1.0).float().mean())
+        return prev if self.shift_prev else original
 
     @property
     def denoising_steps(self) -> int:
@@ -127,7 +134,7 @@ class RtcGr00tPolicy(Gr00tPolicy):
         collated_inputs = _rec_to_dtype(collated_inputs, dtype=torch.bfloat16)
 
         model_options: dict[str, Any] | None = None
-        self.last_rtc_shift = 0.0
+        self.last_rtc_shift = self.last_rtc_clipped = 0.0
         rtc_active = False
         if options and "rtc_overlap_steps" in options and self._last_action_pred is not None:
             action_horizon = len(self.modality_configs["action"].delta_indices)
