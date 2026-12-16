@@ -144,14 +144,18 @@ class G2Robot:
                 img = self._camera.get_latest_image(self._camera_types[view], 100)
         except RuntimeError:
             return None
-        if img is None or not img.data:
+        if img is None:
+            return None
+        # bytes in some GDK builds, a numpy array in others (GDK 4.1.5 on the G2)
+        buf = np.frombuffer(bytes(img.data), dtype=np.uint8)
+        if not buf.size:
             return None
         encoding = str(getattr(img, "encoding", ""))
         fmt = str(getattr(img, "color_format", ""))
         if "JPEG" in encoding or "PNG" in encoding:
-            bgr = cv2.imdecode(np.frombuffer(img.data, dtype=np.uint8), cv2.IMREAD_COLOR)
+            bgr = cv2.imdecode(buf, cv2.IMREAD_COLOR)
             return None if bgr is None else cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        raw = np.frombuffer(img.data, dtype=np.uint8).reshape(img.height, img.width, 3)
+        raw = buf.reshape(img.height, img.width, 3)
         return raw.copy() if "RGB" in fmt else cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
 
     def servo_arms(self, targets: dict[str, float]) -> None:
@@ -246,8 +250,15 @@ class CameraPoller:
             t.start()
 
     def _poll(self, view: str) -> None:
+        errors = 0
         while not self._stop.is_set():
-            frame = self._robot.read_frame(view)
+            try:
+                frame = self._robot.read_frame(view)
+            except Exception as exc:  # noqa: BLE001  keep polling; a stale camera stops the run
+                errors += 1
+                if errors == 1 or errors % 100 == 0:
+                    log.error("camera %s: read failed (%d×): %r", view, errors, exc)
+                frame = None
             if frame is not None:
                 if frame.shape[:2] != (IMAGE_SIZE[1], IMAGE_SIZE[0]):
                     frame = cv2.resize(frame, IMAGE_SIZE)  # plain scale, like training
