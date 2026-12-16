@@ -181,10 +181,11 @@ df -h /data                     # ~40 GB free for the GR00T env + the model
 With an older JetPack (e.g. R38), GR00T cannot be installed on the Thor; keep serving from
 the workstation. Updating JetPack on the robot is AgiBot's business, ask them first.
 
-**One-time setup on the Thor** (needs sudo; as user agi, in a terminal **without**
-`/home/agi/app/env.sh` sourced — its libraries clash with PyTorch):
+**One-time setup on the Thor** (needs sudo; as user agi; env.sh libraries clash with
+PyTorch, hence the `unset`):
 
 ```bash
+unset LD_LIBRARY_PATH PYTHONPATH
 cd /data/workspace/g2-groot      # the runner's clone from step 5
 git clone https://github.com/NVIDIA/Isaac-GR00T third_party/Isaac-GR00T
 cd third_party/Isaac-GR00T
@@ -210,22 +211,24 @@ To deploy an intermediate checkpoint instead, copy `checkpoint-5000/` with
 
 **Every session**
 
-Terminal A, policy server: a **fresh** SSH session where env.sh was never sourced
-(`echo $LD_LIBRARY_PATH | grep -c agi/app` prints 0), inside `tmux` so it survives a
-closed SSH session. It stays in the foreground:
+Terminal A, policy server, inside `tmux` so it survives a closed SSH session. The
+`unset` clears what env.sh may have set earlier in this shell (its libraries clash with
+PyTorch). It stays in the foreground:
 
 ```bash
 tmux new -s policy
+unset LD_LIBRARY_PATH PYTHONPATH
 cd /data/workspace/g2-groot/third_party/Isaac-GR00T
 source .venv/bin/activate && source scripts/activate_thor.sh
 cd /data/workspace/g2-groot
 serve/serve.sh /data/models/pick-cube-001 --host 127.0.0.1    # robot-local only
 ```
 
-Check it from another terminal without env.sh (or detach with `Ctrl-b d`); ready after ~1–2 min:
+Check it from another terminal (or detach with `Ctrl-b d`); ready after ~1–2 min.
+`env -u LD_LIBRARY_PATH` keeps curl working in a terminal where env.sh is sourced:
 
 ```bash
-curl http://127.0.0.1:8100/health
+env -u LD_LIBRARY_PATH curl http://127.0.0.1:8100/health
 ```
 
 Terminal B, runner (with env.sh, exactly as in step 5, but against the local server):
